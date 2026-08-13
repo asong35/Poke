@@ -1,0 +1,15 @@
+{
+  "name": "Chip Ledger — Poker Buy-in Tracker",
+  "short_name": "Chip Ledger",
+  "description": "Track buy-ins, cash-outs and settle up for a home poker cash game.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f1512",
+  "theme_color": "#0f1512",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

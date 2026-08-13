@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Chip Ledger">
+  <rect width="512" height="512" fill="#0f1512"/>
+  <g transform="translate(256 256) scale(0.72)">
+    <circle r="150" fill="none" stroke="#3ddc84" stroke-width="26"/>
+    <circle r="96" fill="none" stroke="#3ddc84" stroke-width="14" stroke-dasharray="34 26"/>
+    <path d="M0-58 44 0 0 58-44 0Z" fill="#3ddc84"/>
+  </g>
+</svg>
