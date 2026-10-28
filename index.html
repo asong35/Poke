@@ -198,7 +198,7 @@
   var DEFAULT_PRESETS = [20, 50, 100];
 
   var state = load();
-  var ui = { view: "sessions", tab: "buyins", openPlayer: null, modal: null, toast: null };
+  var ui = { view: "sessions", homeTab: "games", tab: "buyins", openPlayer: null, openStat: null, modal: null, toast: null };
 
   function load() {
     try {
@@ -288,6 +288,58 @@
     return out;
   }
 
+  /**
+   * Running totals across every game, grouped by player name.
+   *
+   * Players are per-session records, so the only thing tying "Bea" in March to
+   * "Bea" in April is what you typed — names are matched case-insensitively
+   * after trimming, and the most recent spelling is the one displayed. A game
+   * counts toward someone's record only once their cash-out is entered;
+   * until then it's an open result with money on the table and no outcome.
+   */
+  function allTimeStats() {
+    var byKey = {}, list = [];
+    var chrono = state.sessions.slice().sort(function (a, b) { return a.createdAt - b.createdAt; });
+
+    chrono.forEach(function (s) {
+      s.players.forEach(function (p) {
+        var key = p.name.trim().toLowerCase();
+        if (!key) return;
+
+        var e = byKey[key];
+        if (!e) {
+          e = byKey[key] = {
+            name: p.name, games: 0, in: 0, out: 0, net: 0,
+            wins: 0, losses: 0, evens: 0, best: null, worst: null,
+            open: 0, openIn: 0, rows: []
+          };
+          list.push(e);
+        }
+        e.name = p.name;
+
+        var inn = playerIn(p);
+        var hasOut = p.cashout !== null && p.cashout !== undefined;
+        var net = hasOut ? p.cashout - inn : null;
+
+        e.rows.push({
+          id: s.id, at: s.createdAt, in: inn, net: net,
+          // Auto-named games already read as their date, so only a renamed one adds anything.
+          label: s.autoName === false ? s.name : null
+        });
+
+        if (!hasOut) { e.open++; e.openIn += inn; return; }
+        e.games++; e.in += inn; e.out += p.cashout; e.net += net;
+        if (net > 0) e.wins++; else if (net < 0) e.losses++; else e.evens++;
+        if (e.best === null || net > e.best) e.best = net;
+        if (e.worst === null || net < e.worst) e.worst = net;
+      });
+    });
+
+    list.forEach(function (e) { e.rows.reverse(); });   // newest game first
+    list.sort(function (a, b) { return b.net - a.net || a.name.localeCompare(b.name); });
+    return list;
+  }
+
   /* =========================================================
      Mutations
      ========================================================= */
@@ -296,7 +348,7 @@
     var name = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + " game";
     var last = state.sessions[0];
     var s = {
-      id: uid(), name: name, createdAt: Date.now(), status: "active",
+      id: uid(), name: name, autoName: true, createdAt: Date.now(), status: "active",
       presets: last ? last.presets.slice() : DEFAULT_PRESETS.slice(),
       players: []
     };
@@ -379,13 +431,21 @@
   /* ---------------- sessions list ---------------- */
   function viewSessions() {
     var h = '<header><h1>Chip Ledger<span class="sub">Home game buy-in tracker</span></h1></header>';
-    h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:18px">+ New game</button>';
 
     if (!state.sessions.length) {
+      h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:18px">+ New game</button>';
       h += '<div class="card"><div class="empty">No games yet.<br>Start one and add your players.</div></div>';
       return h;
     }
 
+    h += '<div class="tabs">' +
+      '<button data-act="home-tab" data-tab="games" aria-selected="' + (ui.homeTab === "games") + '">Games</button>' +
+      '<button data-act="home-tab" data-tab="alltime" aria-selected="' + (ui.homeTab === "alltime") + '">All-time</button>' +
+      "</div>";
+
+    if (ui.homeTab === "alltime") return h + tabAllTime();
+
+    h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:18px">+ New game</button>';
     h += '<div class="sec-label">Games</div><div class="slist">';
     state.sessions.forEach(function (s) {
       var t = totals(s);
@@ -402,6 +462,95 @@
     });
     h += "</div>";
     return h;
+  }
+
+  /* ---------------- all-time standings ---------------- */
+  function tabAllTime() {
+    var list = allTimeStats();
+
+    if (!list.length) {
+      return '<div class="card"><div class="empty">No players yet.</div></div>';
+    }
+
+    var counted = 0, open = 0, best = null, bestName = "";
+    list.forEach(function (e) {
+      counted += e.games;
+      open += e.open;
+      if (e.best !== null && (best === null || e.best > best)) { best = e.best; bestName = e.name; }
+    });
+
+    if (!counted) {
+      return '<div class="card"><div class="empty">No finished results yet.<br>' +
+        "Cash players out on the Settle tab and their running totals land here.</div></div>";
+    }
+
+    var h = '<div class="totals">' +
+      '<div><div class="k">Players</div><div class="v num">' + list.length + "</div></div>" +
+      '<div><div class="k">Results</div><div class="v num">' + counted + "</div></div>" +
+      '<div><div class="k">Best night</div><div class="v num pos">' + money(best) + "</div></div>" +
+      "</div>";
+
+    if (best !== null && bestName) {
+      h += '<div class="tiny faint" style="margin:-6px 2px 14px;text-align:center">Biggest single night: ' +
+        esc(bestName) + " &middot; " + money(best) + "</div>";
+    }
+
+    if (open) {
+      h += '<div class="banner bad">' + open + " result" + (open === 1 ? "" : "s") +
+        " still open. Those games count once you enter the cash-out.</div>";
+    }
+
+    h += '<div class="sec-label">Running totals</div><div class="players">';
+    list.forEach(function (e) { h += statCard(e); });
+    h += "</div>";
+
+    h += '<div class="tiny faint" style="margin:14px 2px 0">Players are matched by name across games, so spell ' +
+      "them the same way each night. Rename anyone on a game's Buy-ins tab to merge them.</div>";
+
+    return h;
+  }
+
+  function statCard(e) {
+    var key = e.name.trim().toLowerCase();
+    var open = ui.openStat === key;
+    var record = e.wins + "W &middot; " + e.losses + "L" + (e.evens ? " &middot; " + e.evens + "E" : "");
+
+    var h = '<div class="player">' +
+      '<div class="head" style="padding-bottom:11px">' +
+        '<div class="grow"><div class="name">' + esc(e.name) + "</div>" +
+        '<div class="meta">' + e.games + " game" + (e.games === 1 ? "" : "s") + " &middot; " + record +
+          (e.open ? " &middot; " + e.open + " open" : "") + "</div></div>" +
+        '<div class="amt num ' + (e.net > 0 ? "pos" : e.net < 0 ? "neg" : "muted") + '">' +
+          money(e.net, { plus: true }) + "</div>" +
+      "</div>" +
+      '<button class="chip-toggle" data-act="toggle-stat" data-key="' + esc(key) + '">' +
+        (open ? "&#9662;" : "&#9656;") + " Game by game" +
+      "</button>";
+
+    if (open) {
+      h += '<div class="history">';
+      h += '<div class="hrow" style="padding-right:12px">' +
+        '<span class="when">Bought in ' + money(e.in) + " &middot; cashed out " + money(e.out) + "</span></div>";
+      if (e.games) {
+        h += '<div class="hrow" style="padding-right:12px">' +
+          '<span class="when">Average ' + money(Math.round(e.net / e.games), { plus: true }) +
+          " a night &middot; best " + money(e.best, { plus: true }) +
+          " &middot; worst " + money(e.worst, { plus: true }) + "</span></div>";
+      }
+      e.rows.forEach(function (r) {
+        h += '<button class="hrow" data-act="open-session" data-id="' + r.id + '" style="padding-right:12px;text-align:left">' +
+          '<span class="when">' +
+            (r.label ? esc(r.label) + " &middot; " : "") +
+            new Date(r.at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
+            " &middot; in " + money(r.in) + "</span>" +
+          '<span class="num ' + (r.net === null ? "faint" : r.net > 0 ? "pos" : r.net < 0 ? "neg" : "muted") +
+            '" style="font-weight:700">' + (r.net === null ? "open" : money(r.net, { plus: true })) + "</span>" +
+        "</button>";
+      });
+      h += "</div>";
+    }
+
+    return h + "</div>";
   }
 
   /* ---------------- game ---------------- */
@@ -662,13 +811,24 @@
       case "rename-session":
         promptSheet({
           title: "Rename game", value: s.name, placeholder: "Friday night",
-          onOk: function (v) { if (v && v.trim()) { s.name = v.trim(); save(); } render(); }
+          onOk: function (v) { if (v && v.trim()) { s.name = v.trim(); s.autoName = false; save(); } render(); }
         });
         break;
 
       case "tab":
         ui.tab = el.getAttribute("data-tab"); focusKey = null; render();
         break;
+
+      case "home-tab":
+        ui.homeTab = el.getAttribute("data-tab"); focusKey = null; render();
+        break;
+
+      case "toggle-stat": {
+        var k = el.getAttribute("data-key");
+        ui.openStat = ui.openStat === k ? null : k;
+        render();
+        break;
+      }
 
       case "add-player": {
         var np = app.querySelector('[data-role="newplayer"]');

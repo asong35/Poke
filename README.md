@@ -56,12 +56,27 @@ Nothing to build — the files are served as-is.
 - **Mark game finished** archives the night; it stays readable and can be
   reopened.
 
-Past games are listed on the home screen.
+**All-time tab** (home screen)
+
+- Every player's cumulative net across all your games, ranked best to worst.
+- Each player shows games played, a W–L record, and their running total.
+- **Game by game** expands to lifetime bought-in vs cashed-out, their average
+  night, best and worst results, and every individual game — tap any one to
+  jump straight into it.
+- A game counts toward someone's record only once their cash-out is entered;
+  until then it's listed as **open** and the banner at the top says how many
+  are still outstanding.
+
+Past games are listed on the **Games** tab.
 
 ## Notes
 
 - Money is stored internally in whole cents, so repeated buy-ins and splits
   don't drift by a penny.
+- All-time standings match players **by name** across games (case and spacing
+  are ignored, so `bea` and `Bea` are the same person). Spell everyone the same
+  way each night; if you've already typo'd one, rename them on that game's
+  Buy-ins tab and the totals merge.
 - Data lives on the one device that opens the app — treat whoever's tracking as
   the host. There's no sync between phones.
 - Clearing your browser's site data for this page erases saved games.
