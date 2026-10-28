@@ -505,7 +505,8 @@
     h += "</div>";
 
     h += '<div class="tiny faint" style="margin:14px 2px 0">Players are matched by name across games, so spell ' +
-      "them the same way each night. Rename anyone on a game's Buy-ins tab to merge them.</div>";
+      "them the same way each night. Typed one two ways? Open their breakdown and use " +
+      "<b>Rename / merge</b>.</div>";
 
     return h;
   }
@@ -547,6 +548,8 @@
             '" style="font-weight:700">' + (r.net === null ? "open" : money(r.net, { plus: true })) + "</span>" +
         "</button>";
       });
+      h += '<button class="btn sm" data-act="rename-all" data-key="' + esc(key) +
+        '" data-name="' + esc(e.name) + '" style="margin-top:4px">Rename / merge</button>';
       h += "</div>";
     }
 
@@ -822,6 +825,45 @@
       case "home-tab":
         ui.homeTab = el.getAttribute("data-tab"); focusKey = null; render();
         break;
+
+      /**
+       * Renames one player in every game at once. Because standings group by
+       * name, renaming someone to a name that already exists is how you merge
+       * two spellings of the same person back together.
+       */
+      case "rename-all": {
+        var oldKey = el.getAttribute("data-key");
+        promptSheet({
+          title: "Rename / merge",
+          note: "Changes this name in every game. Type the name of another player to merge the two into one record.",
+          value: el.getAttribute("data-name"),
+          confirm: "Apply",
+          onOk: function (v) {
+            v = (v || "").trim();
+            if (!v) { render(); return; }
+
+            var newKey = v.toLowerCase();
+            var merging = newKey !== oldKey && allTimeStats().some(function (e) {
+              return e.name.trim().toLowerCase() === newKey;
+            });
+
+            var games = 0;
+            state.sessions.forEach(function (sn) {
+              var touched = false;
+              sn.players.forEach(function (p) {
+                if (p.name.trim().toLowerCase() === oldKey) { p.name = v; touched = true; }
+              });
+              if (touched) games++;
+            });
+
+            ui.openStat = newKey;
+            save();
+            toast(merging ? "Merged into " + v
+                          : "Renamed in " + games + " game" + (games === 1 ? "" : "s"));
+          }
+        });
+        break;
+      }
 
       case "toggle-stat": {
         var k = el.getAttribute("data-key");

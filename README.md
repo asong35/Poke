@@ -75,8 +75,11 @@ Past games are listed on the **Games** tab.
   don't drift by a penny.
 - All-time standings match players **by name** across games (case and spacing
   are ignored, so `bea` and `Bea` are the same person). Spell everyone the same
-  way each night; if you've already typo'd one, rename them on that game's
-  Buy-ins tab and the totals merge.
+  way each night.
+- Typed the same person two ways — `kevin` early on, `Kevin M` once a second
+  Kevin showed up? Open their breakdown on the All-time tab and hit
+  **Rename / merge**. Renaming to a name that already exists folds the two
+  records into one, across every game at once.
 - Data lives on the one device that opens the app — treat whoever's tracking as
   the host. There's no sync between phones.
 - Clearing your browser's site data for this page erases saved games.
