@@ -51,8 +51,9 @@ Nothing to build — the files are served as-is.
   says so before anyone pays out.
 - **Who pays who** reduces everything to the fewest possible transfers — with
   N players you'll never get more than N−1 payments.
-- **Copy summary** puts a plain-text rundown on the clipboard for the group
-  chat.
+- **Share results** opens your phone's share sheet with a link to the final
+  table — nets, who pays who, the lot. **Copy text** still gives you a
+  plain-text rundown instead.
 - **Mark game finished** archives the night; it stays readable and can be
   reopened.
 
@@ -67,7 +68,26 @@ Nothing to build — the files are served as-is.
   until then it's listed as **open** and the banner at the top says how many
   are still outstanding.
 
+- **Share standings** sends the whole table's running totals the same way.
+
 Past games are listed on the **Games** tab.
+
+## Sharing
+
+**Share results** (end of a game) and **Share standings** (All-time tab) each
+produce a link. Send it to the group chat and anyone can open the numbers on
+their own phone — no app, no account, nothing to install.
+
+The entire snapshot is packed into the part of the URL after the `#`, which
+browsers never transmit to the server. So the host never sees anyone's numbers;
+the only people who can read a snapshot are the ones you send the link to.
+Treat the link itself as the secret — anyone who gets hold of it can see the
+names and amounts inside.
+
+A snapshot is a photo, not a feed. It shows the game exactly as it stood when
+you shared it and never updates; share again to send a newer one. Opening
+someone else's link never touches your own saved games — dismiss it with
+**Open my own ledger** and you're back in yours.
 
 ## Notes
 

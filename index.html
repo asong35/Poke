@@ -268,11 +268,16 @@
    * minimum for a home game.
    */
   function settlement(s) {
+    return settleNets(s.players.map(function (p) {
+      return { name: p.name, net: (p.cashout || 0) - playerIn(p) };
+    }));
+  }
+
+  function settleNets(entries) {
     var debt = [], cred = [];
-    s.players.forEach(function (p) {
-      var net = (p.cashout || 0) - playerIn(p);
-      if (net < 0) debt.push({ name: p.name, amt: -net });
-      else if (net > 0) cred.push({ name: p.name, amt: net });
+    entries.forEach(function (e) {
+      if (e.net < 0) debt.push({ name: e.name, amt: -e.net });
+      else if (e.net > 0) cred.push({ name: e.name, amt: e.net });
     });
     debt.sort(function (a, b) { return b.amt - a.amt; });
     cred.sort(function (a, b) { return b.amt - a.amt; });
@@ -341,6 +346,84 @@
   }
 
   /* =========================================================
+     Snapshots — a read-only copy of a result, carried in a link
+
+     The whole payload rides in the URL fragment, which browsers never send to
+     the server. So a snapshot link works off plain static hosting and the host
+     never sees anyone's numbers; the only people who can read it are the ones
+     you send the link to.
+     ========================================================= */
+
+  // escape/unescape are deprecated but are the one btoa round-trip for
+  // non-ASCII text that every mobile browser still agrees on.
+  function b64encode(str) {
+    return btoa(unescape(encodeURIComponent(str)))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function b64decode(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return decodeURIComponent(escape(atob(s)));
+  }
+
+  function gameSnapshot(s) {
+    return {
+      v: 1, k: "g", t: s.name, d: s.createdAt,
+      p: s.players.map(function (p) {
+        return [p.name, playerIn(p), (p.cashout === null || p.cashout === undefined) ? null : p.cashout];
+      })
+    };
+  }
+
+  function standingsSnapshot() {
+    return {
+      v: 1, k: "s", d: Date.now(),
+      p: allTimeStats().filter(function (e) { return e.games > 0; }).map(function (e) {
+        return [e.name, e.games, e.in, e.out, e.wins, e.losses, e.evens, e.best, e.worst];
+      })
+    };
+  }
+
+  function snapshotUrl(payload) {
+    return location.href.split("#")[0] + "#" + payload.k + "=" + b64encode(JSON.stringify(payload));
+  }
+
+  function shareSnapshot(payload, title) {
+    var link;
+    try { link = snapshotUrl(payload); }
+    catch (e) { toast("Couldn't build that link"); return; }
+
+    if (link.length > 12000) {
+      toast("Too much to fit in one link");
+      return;
+    }
+    if (navigator.share) {
+      navigator.share({ title: title, url: link }).catch(function (err) {
+        if (err && err.name === "AbortError") return;   // they backed out of the share sheet
+        copyText(link, "Link copied");
+      });
+    } else {
+      copyText(link, "Link copied");
+    }
+  }
+
+  /* Values arriving from a link are untrusted — clamp them before display. */
+  function sCents(x) { var n = Math.round(Number(x)); return isFinite(n) ? n : 0; }
+  function sText(x) { return String(x === null || x === undefined ? "" : x).slice(0, 40); }
+
+  function readHash() {
+    var m = /^#(g|s)=(.+)$/.exec(location.hash || "");
+    if (!m) { ui.shared = null; return; }
+    try {
+      var data = JSON.parse(b64decode(m[2]));
+      ui.shared = (data && (data.k === "g" || data.k === "s") && data.p && data.p.length !== undefined)
+        ? data : { k: "bad" };
+    } catch (e) {
+      ui.shared = { k: "bad" };
+    }
+  }
+
+  /* =========================================================
      Mutations
      ========================================================= */
   function newSession() {
@@ -397,7 +480,9 @@
   }
 
   function render() {
-    var html = ui.view === "game" && activeSession() ? viewGame() : viewSessions();
+    var html = ui.shared ? viewShared()
+      : (ui.view === "game" && activeSession()) ? viewGame()
+      : viewSessions();
     if (ui.modal) html += ui.modal();
     if (ui.toast) html += '<div class="toast">' + esc(ui.toast) + "</div>";
     app.innerHTML = html;
@@ -464,6 +549,131 @@
     return h;
   }
 
+  /* ---------------- shared snapshot (read-only) ---------------- */
+  function viewShared() {
+    var d = ui.shared;
+    if (d.k === "bad") {
+      return '<header><h1>Chip Ledger</h1></header>' +
+        '<div class="card"><div class="empty">That shared link is damaged or incomplete.<br>' +
+        "Ask whoever sent it to share again.</div></div>" +
+        '<button class="btn block" data-act="close-shared" style="margin-top:14px">Open my own ledger</button>';
+    }
+    return (d.k === "s" ? sharedStandings(d) : sharedGame(d)) +
+      '<button class="btn block" data-act="close-shared" style="margin-top:18px">Open my own ledger</button>' +
+      '<div class="tiny faint" style="margin:10px 2px 0;text-align:center">' +
+        "A snapshot, not a live feed — it won't change as the game goes on.</div>";
+  }
+
+  function snapHeader(title, sub) {
+    return "<header><h1>" + esc(title) + '<span class="sub">' + esc(sub) + "</span></h1></header>";
+  }
+
+  function sharedGame(d) {
+    var rows = (d.p || []).slice(0, 60).map(function (x) {
+      var inn = sCents(x[1]);
+      var out = (x[2] === null || x[2] === undefined) ? null : sCents(x[2]);
+      return { name: sText(x[0]), in: inn, out: out, net: out === null ? null : out - inn };
+    });
+
+    var tin = 0, tout = 0, open = 0;
+    rows.forEach(function (r) { tin += r.in; if (r.out === null) open++; else tout += r.out; });
+    rows.sort(function (a, b) {
+      if (a.net === null) return 1;
+      if (b.net === null) return -1;
+      return b.net - a.net;
+    });
+
+    var when = d.d ? new Date(Number(d.d)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+    var h = snapHeader(sText(d.t) || "Game results", "Shared results" + (when ? " · " + when : ""));
+
+    h += '<div class="totals">' +
+      '<div><div class="k">Bought in</div><div class="v num">' + money(tin) + "</div></div>" +
+      '<div><div class="k">Cashed out</div><div class="v num">' + money(tout) + "</div></div>" +
+      '<div><div class="k">Difference</div><div class="v num ' + (tout - tin === 0 ? "" : "neg") + '">' +
+        money(tout - tin, { plus: true }) + "</div></div>" +
+      "</div>";
+
+    if (open) {
+      h += '<div class="banner bad">' + open + " player" + (open === 1 ? "" : "s") +
+        " hadn't cashed out when this was shared.</div>";
+    }
+
+    h += '<div class="sec-label">Results</div><div class="card">';
+    rows.forEach(function (r) {
+      h += '<div class="srow">' +
+        '<div class="grow"><div class="name">' + esc(r.name) + "</div>" +
+        '<div class="in">in ' + money(r.in) + (r.out === null ? "" : " &middot; out " + money(r.out)) + "</div></div>" +
+        '<div class="net num ' + (r.net === null ? "faint" : r.net > 0 ? "pos" : r.net < 0 ? "neg" : "muted") + '">' +
+          (r.net === null ? "—" : money(r.net, { plus: true })) + "</div>" +
+      "</div>";
+    });
+    h += "</div>";
+
+    var pays = settleNets(rows.filter(function (r) { return r.net !== null; }));
+    if (pays.length) {
+      h += '<div class="sec-label">Who pays who</div><div class="card">';
+      pays.forEach(function (x) {
+        h += '<div class="transfer">' +
+          '<div class="t"><b>' + esc(x.from) + "</b> pays <b>" + esc(x.to) + "</b></div>" +
+          '<div class="v">' + money(x.amt) + "</div>" +
+        "</div>";
+      });
+      h += "</div>";
+    }
+    return h;
+  }
+
+  function sharedStandings(d) {
+    var rows = (d.p || []).slice(0, 60).map(function (x) {
+      var inn = sCents(x[2]), out = sCents(x[3]);
+      return {
+        name: sText(x[0]), games: Math.max(0, Math.round(Number(x[1])) || 0),
+        in: inn, out: out, net: out - inn,
+        wins: Math.max(0, Math.round(Number(x[4])) || 0),
+        losses: Math.max(0, Math.round(Number(x[5])) || 0),
+        evens: Math.max(0, Math.round(Number(x[6])) || 0),
+        best: sCents(x[7])
+      };
+    });
+    rows.sort(function (a, b) { return b.net - a.net; });
+
+    var when = d.d ? new Date(Number(d.d)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+    var h = snapHeader("All-time standings", "Shared" + (when ? " · " + when : ""));
+
+    if (!rows.length) {
+      return h + '<div class="card"><div class="empty">No results in this snapshot.</div></div>';
+    }
+
+    var games = 0, best = null, bestName = "";
+    rows.forEach(function (r) {
+      games += r.games;
+      if (best === null || r.best > best) { best = r.best; bestName = r.name; }
+    });
+
+    h += '<div class="totals">' +
+      '<div><div class="k">Players</div><div class="v num">' + rows.length + "</div></div>" +
+      '<div><div class="k">Results</div><div class="v num">' + games + "</div></div>" +
+      '<div><div class="k">Best night</div><div class="v num pos">' + money(best || 0) + "</div></div>" +
+      "</div>";
+
+    if (bestName) {
+      h += '<div class="tiny faint" style="margin:-6px 2px 14px;text-align:center">Biggest single night: ' +
+        esc(bestName) + " &middot; " + money(best || 0) + "</div>";
+    }
+
+    h += '<div class="sec-label">Running totals</div><div class="card">';
+    rows.forEach(function (r) {
+      h += '<div class="srow">' +
+        '<div class="grow"><div class="name">' + esc(r.name) + "</div>" +
+        '<div class="in">' + r.games + " game" + (r.games === 1 ? "" : "s") + " &middot; " +
+          r.wins + "W &middot; " + r.losses + "L" + (r.evens ? " &middot; " + r.evens + "E" : "") + "</div></div>" +
+        '<div class="net num ' + (r.net > 0 ? "pos" : r.net < 0 ? "neg" : "muted") + '">' +
+          money(r.net, { plus: true }) + "</div>" +
+      "</div>";
+    });
+    return h + "</div>";
+  }
+
   /* ---------------- all-time standings ---------------- */
   function tabAllTime() {
     var list = allTimeStats();
@@ -503,6 +713,8 @@
     h += '<div class="sec-label">Running totals</div><div class="players">';
     list.forEach(function (e) { h += statCard(e); });
     h += "</div>";
+
+    h += '<button class="btn primary block" data-act="share-standings" style="margin-top:16px">Share standings</button>';
 
     h += '<div class="tiny faint" style="margin:14px 2px 0">Players are matched by name across games, so spell ' +
       "them the same way each night. Typed one two ways? Open their breakdown and use " +
@@ -714,8 +926,12 @@
         "</div>";
       });
       h += "</div>";
-      h += '<button class="btn block" data-act="copy" style="margin-top:12px">Copy summary</button>';
     }
+
+    h += '<div class="row" style="margin-top:12px">' +
+      '<button class="btn primary grow" data-act="share-game">Share results</button>' +
+      '<button class="btn grow" data-act="copy">Copy text</button>' +
+      "</div>";
 
     h += '<div class="sec-label">Game</div>' +
       '<button class="btn block" data-act="toggle-status">' +
@@ -939,6 +1155,21 @@
         break;
 
       case "copy": copySummary(s); break;
+
+      case "share-game":
+        shareSnapshot(gameSnapshot(s), s.name + " — results");
+        break;
+
+      case "share-standings":
+        shareSnapshot(standingsSnapshot(), "Poker — all-time standings");
+        break;
+
+      case "close-shared":
+        ui.shared = null;
+        try { history.replaceState(null, "", location.pathname + location.search); }
+        catch (e) { location.hash = ""; }
+        render();
+        break;
     }
   });
 
@@ -1015,8 +1246,11 @@
     lines.push("", "Settle up:");
     settlement(s).forEach(function (x) { lines.push("  " + x.from + " → " + x.to + ": " + money(x.amt)); });
 
-    var text = lines.join("\n");
-    var done = function () { toast("Summary copied"); };
+    copyText(lines.join("\n"), "Summary copied");
+  }
+
+  function copyText(text, okMsg) {
+    var done = function () { toast(okMsg); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text, done); });
     } else {
@@ -1039,7 +1273,10 @@
      Boot
      ========================================================= */
   if (state.activeId && activeSession()) ui.view = "game";
+  readHash();
   render();
+
+  window.addEventListener("hashchange", function () { readHash(); render(); });
 
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
     navigator.serviceWorker.register("sw.js").catch(function () {});
