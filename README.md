@@ -4,8 +4,9 @@ A buy-in tracker for a home no-limit hold'em cash game. Add players, tap to log
 buy-ins, enter final chip counts, and get the shortest list of who-pays-who at
 the end of the night.
 
-No accounts, no server, no cost. It's one HTML file that runs entirely in the
-browser and saves to that device's local storage.
+No accounts, no cost. It runs in the browser and saves to the device's local
+storage. When you want the whole table logging buy-ins from their own phones,
+hit **Go live**. That syncs the game through a free Supabase backend.
 
 ## Use it
 
@@ -89,6 +90,40 @@ you shared it and never updates; share again to send a newer one. Opening
 someone else's link never touches your own saved games — dismiss it with
 **Open my own ledger** and you're back in yours.
 
+## Live games
+
+Open a game and tap **Go live** on the Buy-ins tab. Enter your name, which is
+shown in the activity feed. You'll get an 8-character code and a **Share
+invite** link. Friends open the link, or tap **Join a game** and type the code.
+From then on, everyone on the game sees every buy-in, edit, removal, cash-out
+and rename within a second or two.
+
+- **Anyone with the code can edit**, so share it only with the table. The
+  **Activity** feed under the game shows who logged what and when. Any buy-in
+  can be fixed or removed by anyone, from its player's *Edit buy-ins* list.
+- The pill in the header shows the connection. **Live · 3** means three phones
+  are connected, **Connecting** means it's reconnecting, and **Offline** means
+  changes can't reach the others. Tap the pill to bring up the invite again.
+- A change you make while offline won't save to the shared game. The app tells
+  you, and it snaps back to the shared copy once you reconnect.
+- Every phone keeps its own copy of the game. A live game still counts in that
+  phone's All-time standings, and the phone still shows the last copy it saw
+  while offline.
+- Tapping × on a live game removes it **from that phone only**; it stays live
+  for everyone else, and you can rejoin with the same code.
+
+How it's built: each phone signs in anonymously, and knowing a game's code is
+the only way to become a member of that game. Row-level security keeps every
+other game invisible. The database itself writes the activity feed, using
+triggers, and that feed is the only thing pushed over the realtime connection.
+Each phone refetches the game when it hears about a change. Schema and policies
+are in `supabase/migrations/`.
+
+**Free-tier caveat:** Supabase pauses a free project after about a week with no
+activity. If a live game won't connect after a quiet stretch, resume the
+`chip-ledger` project from the Supabase dashboard, which takes a minute or two.
+Games you haven't put live never touch the backend, so they always work.
+
 ## Notes
 
 - Money is stored internally in whole cents, so repeated buy-ins and splits
@@ -100,8 +135,8 @@ someone else's link never touches your own saved games — dismiss it with
   Kevin showed up? Open their breakdown on the All-time tab and hit
   **Rename / merge**. Renaming to a name that already exists folds the two
   records into one, across every game at once.
-- Data lives on the one device that opens the app — treat whoever's tracking as
-  the host. There's no sync between phones.
+- A game that isn't live lives only on the device that created it. Go live to
+  share it.
 - Clearing your browser's site data for this page erases saved games.
 
 ## Files
@@ -109,6 +144,10 @@ someone else's link never touches your own saved games — dismiss it with
 | File | Purpose |
 | --- | --- |
 | `index.html` | The whole app — markup, styles, and logic |
+| `live.js` | Live-sync layer: talks to Supabase, knows nothing about the UI |
+| `config.js` | Supabase project URL and publishable key (public by design) |
+| `vendor/supabase.js` | Pinned supabase-js 2.58.0, served locally |
+| `supabase/migrations/` | Database schema, security policies and feed triggers |
 | `manifest.webmanifest` | Add-to-home-screen metadata |
 | `sw.js` | Service worker for offline use |
 | `icon.svg`, `icon-maskable.svg` | App icons |

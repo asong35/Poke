@@ -157,6 +157,29 @@
   .badge { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
     padding: 3px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
   .badge.done { background: var(--bg-elev-2); color: var(--text-faint); }
+  .badge.open { background: transparent; color: var(--text-dim); border: 1px solid var(--line-strong); }
+
+  /* ---------- live sync ---------- */
+  .pill { min-height: 32px; padding: 0 11px; border-radius: 99px; font-size: 13px; font-weight: 650;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; }
+  .pill.wait { background: var(--bg-elev-2); color: var(--text-dim); }
+  .pill.bad { background: #3a2a12; color: var(--warn); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+  .pill.ok .dot { animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .golive { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; margin-bottom: 14px; }
+  .golive .t { flex: 1; font-size: 13.5px; color: var(--text-dim); line-height: 1.35; }
+  .golive .t b { display: block; color: var(--text); font-size: 15px; }
+  .code-big { font: 700 34px/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em;
+    text-align: center; padding: 16px 8px; margin: 4px 0 14px; border-radius: var(--radius);
+    background: var(--bg); border: 1px dashed var(--line-strong); user-select: all; }
+  .feed { padding: 2px 0; }
+  .frow { display: flex; gap: 10px; padding: 9px 13px; font-size: 14px; align-items: baseline; }
+  .frow + .frow { border-top: 1px solid var(--line); }
+  .frow .what { flex: 1; min-width: 0; }
+  .frow .what b { font-weight: 650; }
+  .frow .who { font-size: 12px; color: var(--text-faint); white-space: nowrap; text-align: right; }
 
   /* ---------- modal ---------- */
   .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50;
@@ -187,6 +210,9 @@
 </head>
 <body>
 <div id="app"></div>
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="live.js"></script>
 <script>
 (function () {
   "use strict";
@@ -198,6 +224,7 @@
   var DEFAULT_PRESETS = [20, 50, 100];
 
   var state = load();
+  var Live = (window.ChipLive && window.ChipLive.available()) ? window.ChipLive : null;
   var ui = { view: "sessions", homeTab: "games", tab: "buyins", openPlayer: null, openStat: null, modal: null, toast: null };
 
   function load() {
@@ -411,7 +438,14 @@
   function sCents(x) { var n = Math.round(Number(x)); return isFinite(n) ? n : 0; }
   function sText(x) { return String(x === null || x === undefined ? "" : x).slice(0, 40); }
 
+  function clearHash() {
+    try { history.replaceState(null, "", location.pathname + location.search); }
+    catch (e) { location.hash = ""; }
+  }
+
   function readHash() {
+    var j = /^#j=([A-Za-z0-9-]{4,20})$/.exec(location.hash || "");
+    if (j) { ui.shared = null; ui.joinCode = j[1]; clearHash(); return; }
     var m = /^#(g|s)=(.+)$/.exec(location.hash || "");
     if (!m) { ui.shared = null; return; }
     try {
@@ -445,14 +479,18 @@
     var s = activeSession(); if (!s) return;
     name = name.trim();
     if (!name) return;
-    s.players.push({ id: uid(), name: name, buyins: [], cashout: null });
+    var p = { id: isLive(s) ? Live.uuid() : uid(), name: name, buyins: [], cashout: null };
+    s.players.push(p);
+    if (isLive(s)) { var gid = s.live.gameId, seat = s.players.length - 1; push(function () { return Live.ops.addPlayer(gid, p, seat); }); }
     save(); render();
   }
 
   function addBuyin(pid, cents) {
     var s = activeSession(); if (!s || !cents || cents <= 0) return;
     var p = findPlayer(s, pid); if (!p) return;
-    p.buyins.push({ id: uid(), amount: cents, at: Date.now() });
+    var b = { id: isLive(s) ? Live.uuid() : uid(), amount: cents, at: Date.now() };
+    p.buyins.push(b);
+    if (isLive(s)) { var gid = s.live.gameId; push(function () { return Live.ops.addBuyin(gid, pid, b); }); }
     save(); render();
   }
 
@@ -479,14 +517,34 @@
     });
   }
 
-  function render() {
+  /**
+   * fromRemote: the redraw was caused by another device, not by this one, so
+   * whatever field has focus keeps its text, caret and focus exactly as they
+   * were — someone else's buy-in mustn't eat a half-typed name.
+   */
+  function render(fromRemote) {
+    var keep = null, ae = document.activeElement;
+    if (fromRemote && ae && ae.tagName === "INPUT" && app.contains(ae) && ae.getAttribute("data-focus")) {
+      keep = { key: ae.getAttribute("data-focus"), value: ae.value, a: null, b: null };
+      try { keep.a = ae.selectionStart; keep.b = ae.selectionEnd; } catch (e) {}
+    }
     var html = ui.shared ? viewShared()
       : (ui.view === "game" && activeSession()) ? viewGame()
       : viewSessions();
     if (ui.modal) html += ui.modal();
     if (ui.toast) html += '<div class="toast">' + esc(ui.toast) + "</div>";
     app.innerHTML = html;
-    restoreFocus();
+    if (keep) {
+      var el = app.querySelector('[data-focus="' + keep.key + '"]');
+      if (el) {
+        el.value = keep.value;
+        el.focus();
+        if (keep.a !== null) { try { el.setSelectionRange(keep.a, keep.b); } catch (e) {} }
+      }
+    } else {
+      restoreFocus();
+    }
+    syncLiveWatch();
   }
 
   /* --- keep the caret alive across re-renders --- */
@@ -518,7 +576,8 @@
     var h = '<header><h1>Chip Ledger<span class="sub">Home game buy-in tracker</span></h1></header>';
 
     if (!state.sessions.length) {
-      h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:18px">+ New game</button>';
+      h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:10px">+ New game</button>';
+      if (Live) h += '<button class="btn block" data-act="join-prompt" style="margin-bottom:18px">Join a game</button>';
       h += '<div class="card"><div class="empty">No games yet.<br>Start one and add your players.</div></div>';
       return h;
     }
@@ -530,7 +589,10 @@
 
     if (ui.homeTab === "alltime") return h + tabAllTime();
 
-    h += '<button class="btn primary block" data-act="new-session" style="margin-bottom:18px">+ New game</button>';
+    h += '<div class="row" style="margin-bottom:18px">' +
+      '<button class="btn primary grow" data-act="new-session">+ New game</button>' +
+      (Live ? '<button class="btn grow" data-act="join-prompt">Join a game</button>' : "") +
+      "</div>";
     h += '<div class="sec-label">Games</div><div class="slist">';
     state.sessions.forEach(function (s) {
       var t = totals(s);
@@ -541,8 +603,11 @@
           "<span>" + when + " &middot; " + s.players.length + " player" + (s.players.length === 1 ? "" : "s") +
           " &middot; " + money(t.in) + " in play</span>" +
         "</button>" +
-        '<span class="badge' + (s.status === "done" ? " done" : "") + '">' + (s.status === "done" ? "Done" : "Live") + "</span>" +
-        '<button class="btn icon ghost danger" data-act="del-session" data-id="' + s.id + '" aria-label="Delete game">&times;</button>' +
+        (s.status === "done" ? '<span class="badge done">Done</span>'
+          : isLive(s) ? '<span class="badge"><span class="dot"></span> Live</span>'
+          : '<span class="badge open">Open</span>') +
+        '<button class="btn icon ghost danger" data-act="del-session" data-id="' + s.id + '" aria-label="' +
+          (isLive(s) ? "Remove from this device" : "Delete game") + '">&times;</button>' +
       "</div>";
     });
     h += "</div>";
@@ -776,6 +841,7 @@
       "<h1>" + esc(s.name) + '<span class="sub">' +
         new Date(s.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
       "</span></h1>" +
+      (isLive(s) ? livePill(s) : "") +
       '<button class="btn icon ghost" data-act="rename-session" aria-label="Rename game">&#9998;</button>' +
       "</header>";
 
@@ -784,12 +850,20 @@
       '<button data-act="tab" data-tab="settle" aria-selected="' + (ui.tab === "settle") + '">Cash out &amp; settle</button>' +
       "</div>";
 
-    return h + (ui.tab === "buyins" ? tabBuyins(s) : tabSettle(s));
+    h += ui.tab === "buyins" ? tabBuyins(s) : tabSettle(s);
+    if (isLive(s)) h += feedSection(s);
+    return h;
   }
 
   function tabBuyins(s) {
     var t = totals(s);
-    var h = '<div class="totals">' +
+    var h = "";
+    if (Live && !isLive(s) && s.status !== "done") {
+      h += '<div class="card golive"><div class="t"><b>Play live</b>Let everyone log buy-ins from their own phone.</div>' +
+        '<button class="btn primary sm" data-act="go-live"' + (liveState.busy ? " disabled" : "") + ">" +
+        (liveState.busy ? "Starting&hellip;" : "Go live") + "</button></div>";
+    }
+    h += '<div class="totals">' +
       '<div><div class="k">In play</div><div class="v num">' + money(t.in) + "</div></div>" +
       '<div><div class="k">Players</div><div class="v num">' + s.players.length + "</div></div>" +
       '<div><div class="k">Avg buy-in</div><div class="v num">' +
@@ -1015,6 +1089,20 @@
 
       case "del-session": {
         var sess = state.sessions.filter(function (x) { return x.id === id; })[0];
+        if (isLive(sess)) {
+          confirmSheet({
+            title: "Remove from this device?",
+            note: "The game stays live for everyone else. You can rejoin later with code " + Live.formatCode(sess.live.code) + ".",
+            confirm: "Remove",
+            onOk: function () {
+              Live.leave(sess.live.gameId).catch(function () {});
+              state.sessions = state.sessions.filter(function (x) { return x.id !== id; });
+              if (state.activeId === id) { state.activeId = null; ui.view = "sessions"; }
+              save(); render();
+            }
+          });
+          break;
+        }
         confirmSheet({
           title: "Delete this game?",
           note: (sess ? '"' + sess.name + '" ' : "") + "and all its buy-ins will be gone for good.",
@@ -1030,7 +1118,13 @@
       case "rename-session":
         promptSheet({
           title: "Rename game", value: s.name, placeholder: "Friday night",
-          onOk: function (v) { if (v && v.trim()) { s.name = v.trim(); s.autoName = false; save(); } render(); }
+          onOk: function (v) {
+            if (v && v.trim()) {
+              s.name = v.trim(); s.autoName = false; save();
+              if (isLive(s)) { var gid = s.live.gameId, nm = s.name; push(function () { return Live.ops.updateGame(gid, { name: nm }); }); }
+            }
+            render();
+          }
         });
         break;
 
@@ -1067,7 +1161,10 @@
             state.sessions.forEach(function (sn) {
               var touched = false;
               sn.players.forEach(function (p) {
-                if (p.name.trim().toLowerCase() === oldKey) { p.name = v; touched = true; }
+                if (p.name.trim().toLowerCase() === oldKey) {
+                  p.name = v; touched = true;
+                  if (isLive(sn)) { var pid = p.id; push(function () { return Live.ops.renamePlayer(pid, v); }); }
+                }
               });
               if (touched) games++;
             });
@@ -1118,7 +1215,10 @@
       case "del-buyin": {
         var p = findPlayer(s, id);
         var bid = el.getAttribute("data-bid");
-        if (p) { p.buyins = p.buyins.filter(function (b) { return b.id !== bid; }); save(); }
+        if (p) {
+          p.buyins = p.buyins.filter(function (b) { return b.id !== bid; }); save();
+          if (isLive(s)) { cancelLater("b" + bid); push(function () { return Live.ops.removeBuyin(bid); }); }
+        }
         focusKey = null; render();
         break;
       }
@@ -1128,7 +1228,13 @@
         if (!pl) break;
         promptSheet({
           title: "Rename player", value: pl.name,
-          onOk: function (v) { if (v && v.trim()) { pl.name = v.trim(); save(); } render(); }
+          onOk: function (v) {
+            if (v && v.trim()) {
+              pl.name = v.trim(); save();
+              if (isLive(s)) { var nm = pl.name; push(function () { return Live.ops.renamePlayer(id, nm); }); }
+            }
+            render();
+          }
         });
         break;
       }
@@ -1143,6 +1249,7 @@
           onOk: function () {
             s.players = s.players.filter(function (x) { return x.id !== id; });
             if (ui.openPlayer === id) ui.openPlayer = null;
+            if (isLive(s)) { cancelLater("c" + id); push(function () { return Live.ops.removePlayer(id); }); }
             save(); render();
           }
         });
@@ -1151,6 +1258,7 @@
 
       case "toggle-status":
         s.status = s.status === "done" ? "active" : "done";
+        if (isLive(s)) { var gs = s.live.gameId, st = s.status; push(function () { return Live.ops.updateGame(gs, { status: st }); }); }
         save(); render();
         break;
 
@@ -1164,10 +1272,40 @@
         shareSnapshot(standingsSnapshot(), "Poker — all-time standings");
         break;
 
+      case "go-live":
+        withDeviceName(function (name) { goLive(s, name); });
+        break;
+
+      case "invite":
+        inviteSheet(s);
+        break;
+
+      case "share-invite": {
+        var link = inviteUrl(s);
+        if (navigator.share) {
+          navigator.share({ title: "Join the poker game", text: "Join " + s.name + " on Chip Ledger (code " + Live.formatCode(s.live.code) + ")", url: link })
+            .catch(function (err) { if (!err || err.name !== "AbortError") copyText(link, "Invite link copied"); });
+        } else {
+          copyText(link, "Invite link copied");
+        }
+        break;
+      }
+
+      case "copy-invite":
+        copyText(inviteUrl(s), "Invite link copied");
+        break;
+
+      case "join-prompt":
+        promptSheet({
+          title: "Join a game", note: "Enter the code from whoever started the game.",
+          placeholder: "ABCD-EFGH", confirm: "Join",
+          onOk: function (v) { if (v && v.trim()) startJoin(v); else render(); }
+        });
+        break;
+
       case "close-shared":
         ui.shared = null;
-        try { history.replaceState(null, "", location.pathname + location.search); }
-        catch (e) { location.hash = ""; }
+        clearHash();
         render();
         break;
     }
@@ -1187,7 +1325,11 @@
 
     if (role === "cashout" && s) {
       var p = findPlayer(s, el.getAttribute("data-id"));
-      if (p) { p.cashout = el.value.trim() === "" ? null : (toCents(el.value) || 0); save(); render(); }
+      if (p) {
+        p.cashout = el.value.trim() === "" ? null : (toCents(el.value) || 0); save();
+        if (isLive(s)) { var cpid = p.id, cv = p.cashout; pushLater("c" + cpid, function () { return Live.ops.setCashout(cpid, cv); }); }
+        render();
+      }
     } else if (role === "edit-buyin" && s) {
       var pp = findPlayer(s, el.getAttribute("data-id"));
       if (pp) {
@@ -1195,13 +1337,23 @@
         pp.buyins.forEach(function (b) {
           if (b.id === bid) b.amount = el.value.trim() === "" ? 0 : Math.max(0, toCents(el.value) || 0);
         });
-        save(); render();
+        save();
+        if (isLive(s)) {
+          var bv = pp.buyins.filter(function (b) { return b.id === bid; })[0];
+          var amt = bv ? bv.amount : 0;
+          // A cleared field is mid-edit, not a $0 buy-in; the server would refuse it anyway.
+          if (amt > 0) pushLater("b" + bid, function () { return Live.ops.updateBuyin(bid, amt); });
+          else cancelLater("b" + bid);
+        }
+        render();
       }
     } else if (role === "preset" && s) {
       var i = parseInt(el.getAttribute("data-i"), 10);
       var n = parseFloat(el.value);
       s.presets[i] = isFinite(n) && n > 0 ? n : 0;
-      save(); render();
+      save();
+      if (isLive(s)) { var pg = s.live.gameId, pv = s.presets.slice(); pushLater("presets", function () { return Live.ops.updateGame(pg, { presets: pv }); }); }
+      render();
     }
   });
 
@@ -1227,6 +1379,336 @@
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && ui.modal) closeModal();
   });
+
+
+  /* =========================================================
+     Live sync
+
+     A live game is an ordinary local session that also carries
+     s.live = { gameId, code, members }. The server is the source of truth:
+     local changes are applied optimistically and pushed (in order, so a buy-in
+     never lands before its player), and any change from any device makes every
+     device watching the game refetch it. While this device still has writes in
+     flight its own copy wins, then it refetches to catch up.
+     ========================================================= */
+  var DEVICE_KEY = "chipledger.device";
+  var liveState = {
+    watching: null, unwatch: null, chan: "idle", net: "ok", lastOk: 0,
+    pending: 0, queue: Promise.resolve(), later: {},
+    fetching: false, dirty: false, rt: null,
+    pointerDown: false, renderQueued: false, busy: false
+  };
+
+  function isLive(s) { return !!(s && s.live && s.live.gameId); }
+  function sessionById(id) {
+    for (var i = 0; i < state.sessions.length; i++) if (state.sessions[i].id === id) return state.sessions[i];
+    return null;
+  }
+
+  function deviceName() { try { return localStorage.getItem(DEVICE_KEY) || ""; } catch (e) { return ""; } }
+  function withDeviceName(cb) {
+    var n = deviceName();
+    if (n) { cb(n); return; }
+    promptSheet({
+      title: "What's your name?",
+      note: "Shown in the activity feed so everyone can see who logged what.",
+      placeholder: "e.g. Andrew", confirm: "Continue",
+      onOk: function (v) {
+        v = (v || "").trim().slice(0, 30);
+        if (!v) { render(); return; }
+        try { localStorage.setItem(DEVICE_KEY, v); } catch (e) {}
+        cb(v);
+      }
+    });
+  }
+
+  /* --- writes --- */
+  function push(fn) {
+    if (!Live) { toast("Live sync isn't loaded — check your connection"); return; }
+    liveState.pending++;
+    liveState.queue = liveState.queue.then(function () { return fn(); }).then(null, function (err) {
+      if (window.console) console.warn("live write failed", err);
+      toast("Couldn't save that change — check your connection");
+    }).then(function () {
+      liveState.pending--;
+      if (liveState.pending === 0) refreshSoon(0);
+    });
+  }
+
+  /* Typing into a money field sends one write once the typing pauses. */
+  function pushLater(key, fn) {
+    var d = liveState.later[key];
+    if (d) clearTimeout(d.t); else liveState.pending++;
+    liveState.later[key] = { fn: fn, t: setTimeout(function () { fireLater(key); }, 700) };
+  }
+  function fireLater(key) {
+    var d = liveState.later[key]; if (!d) return;
+    clearTimeout(d.t); delete liveState.later[key];
+    push(d.fn);                 // takes over the pending slot before we give it back
+    liveState.pending--;
+  }
+  function cancelLater(key) {
+    var d = liveState.later[key]; if (!d) return;
+    clearTimeout(d.t); delete liveState.later[key];
+    liveState.pending--;
+    if (liveState.pending === 0) refreshSoon(0);
+  }
+  function flushLater() { Object.keys(liveState.later).forEach(fireLater); }
+
+  /* --- reads --- */
+  function refreshSoon(ms) {
+    clearTimeout(liveState.rt);
+    liveState.rt = setTimeout(refresh, ms || 0);
+  }
+
+  function refresh() {
+    var sid = liveState.watching;
+    if (!Live || !sid) return;
+    if (liveState.fetching || liveState.pending > 0) { liveState.dirty = true; return; }
+    var s = sessionById(sid);
+    if (!isLive(s)) return;
+    liveState.fetching = true; liveState.dirty = false;
+    var gid = s.live.gameId;
+
+    Live.fetchGame(gid).then(function (snap) {
+      liveState.fetching = false;
+      liveState.lastOk = Date.now();
+      var wasOff = liveState.net !== "ok";
+      liveState.net = "ok";
+      var s2 = sessionById(sid);
+      if (!isLive(s2) || s2.live.gameId !== gid) return;
+      if (!snap.game) { lostGame(s2); return; }
+      s2.live.retried = false;
+      // Our own writes still in flight: this copy may predate them. The last write to land refetches.
+      if (liveState.pending > 0) { liveState.dirty = true; if (wasOff) remoteRender(); return; }
+      applySnapshot(s2, snap);
+      save();
+      remoteRender();
+      if (liveState.dirty) refreshSoon(150);   // something changed while we were fetching
+    }, function (err) {
+      liveState.fetching = false;
+      if (window.console) console.warn("live fetch failed", err);
+      liveState.net = "offline";
+      remoteRender();
+    });
+  }
+
+  function applySnapshot(s, snap) {
+    var g = snap.game;
+    if (g.name !== s.name) { s.name = g.name; s.autoName = false; }
+    s.status = g.status;
+    s.presets = (g.presets || []).slice();
+    s.createdAt = Date.parse(g.played_at) || s.createdAt;
+    var byId = {};
+    s.players = snap.players.map(function (p) {
+      var o = { id: p.id, name: p.name, buyins: [],
+        cashout: (p.cashout_cents === null || p.cashout_cents === undefined) ? null : Number(p.cashout_cents) };
+      byId[p.id] = o;
+      return o;
+    });
+    snap.buyins.forEach(function (b) {
+      var p = byId[b.player_id];
+      if (p) p.buyins.push({ id: b.id, amount: Number(b.amount_cents), at: Date.parse(b.created_at) || Date.now() });
+    });
+    if (ui.openPlayer && !byId[ui.openPlayer]) ui.openPlayer = null;
+    s.feed = snap.events.slice(0, 25).map(function (e) {
+      return { kind: e.kind, d: e.detail || {}, who: e.actor_name || "", mine: e.actor === snap.me, at: Date.parse(e.at) || 0 };
+    });
+    s.live.members = snap.members.length;
+    s.live.host = g.host_id === snap.me;
+  }
+
+  /* The server no longer lets us see the game: try the code once more, else stop syncing it. */
+  function lostGame(s) {
+    if (s.live.retried) { goLocal(s); return; }
+    s.live.retried = true;
+    Live.join(s.live.code, deviceName()).then(function (gid) {
+      if (gid && gid === s.live.gameId) refreshSoon(0); else goLocal(s);
+    }, function () { s.live.retried = false; liveState.net = "offline"; remoteRender(); });
+  }
+  function goLocal(s) {
+    delete s.live; delete s.feed;
+    save();
+    toast("This game is no longer live — kept a copy on this phone");
+  }
+
+  /* --- watching the open game --- */
+  function syncLiveWatch() {
+    if (!Live) return;
+    var s = (!ui.shared && ui.view === "game") ? activeSession() : null;
+    var want = isLive(s) ? s.id : null;
+    if (want === liveState.watching) return;
+    stopWatch();
+    if (!want) return;
+    liveState.watching = want;
+    liveState.chan = "connecting";
+    var gid = s.live.gameId;
+    Live.ensureAuth().then(function () {
+      if (liveState.watching !== want) return;
+      liveState.unwatch = Live.watch(gid, function () { refreshSoon(150); }, function (st) {
+        if (liveState.watching !== want) return;
+        liveState.chan = st;
+        if (st === "SUBSCRIBED") refreshSoon(0);   // catch anything missed while connecting
+        remoteRender();
+      });
+    }, function () { liveState.net = "offline"; remoteRender(); });
+    refreshSoon(0);
+  }
+  function stopWatch() {
+    flushLater();
+    if (liveState.unwatch) liveState.unwatch();
+    liveState.unwatch = null; liveState.watching = null; liveState.chan = "idle";
+  }
+
+  /* Don't redraw under a finger mid-tap — the tap would land on a replaced button. */
+  function remoteRender() {
+    if (liveState.pointerDown) { liveState.renderQueued = true; return; }
+    liveState.renderQueued = false;
+    render(true);
+  }
+  document.addEventListener("pointerdown", function () { liveState.pointerDown = true; }, true);
+  ["pointerup", "pointercancel"].forEach(function (t) {
+    document.addEventListener(t, function () {
+      setTimeout(function () {
+        liveState.pointerDown = false;
+        if (liveState.renderQueued) remoteRender();
+      }, 60);
+    }, true);
+  });
+
+  // Phones drop sockets when backgrounded; poll whenever the socket can't be trusted.
+  setInterval(function () {
+    if (!liveState.watching || document.visibilityState === "hidden") return;
+    if (liveState.chan !== "SUBSCRIBED" || Date.now() - liveState.lastOk > 30000) refresh();
+  }, 4000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") { if (liveState.watching) refreshSoon(0); }
+    else flushLater();
+  });
+  window.addEventListener("pagehide", flushLater);
+  window.addEventListener("online", function () { if (liveState.watching) refreshSoon(0); remoteRender(); });
+  window.addEventListener("offline", function () { liveState.net = "offline"; remoteRender(); });
+
+  /* --- going live / joining --- */
+  function goLive(s, name) {
+    if (!s || isLive(s) || liveState.busy) return;
+    // Server rows are keyed by uuid; give the local copy the same ids up front.
+    s.players.forEach(function (p) {
+      p.id = Live.uuid();
+      p.buyins.forEach(function (b) { b.id = Live.uuid(); });
+    });
+    ui.openPlayer = null;
+    liveState.busy = true;
+    save(); render();
+    Live.createGame(s, name).then(function (r) {
+      liveState.busy = false;
+      s.live = { gameId: r.gameId, code: r.code, members: 1, host: true };
+      s.feed = [];
+      save();
+      inviteSheet(s);
+    }, function (err) {
+      liveState.busy = false;
+      if (window.console) console.warn("go live failed", err);
+      toast("Couldn't go live — check your connection");
+    });
+  }
+
+  function startJoin(raw) {
+    if (!Live) { toast("Live sync isn't loaded — check your connection"); return; }
+    var code = Live.cleanCode(raw);
+    if (code.length < 6) { toast("That code looks too short"); return; }
+    withDeviceName(function (name) {
+      toast("Joining…");
+      Live.join(code, name).then(function (gid) {
+        if (!gid) { toast("No game with that code"); return; }
+        var s = state.sessions.filter(function (x) { return isLive(x) && x.live.gameId === gid; })[0];
+        if (!s) {
+          s = { id: uid(), name: "Loading…", autoName: false, createdAt: Date.now(), status: "active",
+                presets: DEFAULT_PRESETS.slice(), players: [], feed: [],
+                live: { gameId: gid, code: code, members: 0, host: false } };
+          state.sessions.unshift(s);
+        }
+        state.activeId = s.id; ui.view = "game"; ui.tab = "buyins"; ui.openPlayer = null; ui.shared = null;
+        ui.toast = null;
+        save(); render();
+      }, function (err) {
+        if (window.console) console.warn("join failed", err);
+        toast("Couldn't join — check your connection");
+      });
+    });
+  }
+
+  function maybeJoin() {
+    if (!ui.joinCode) return;
+    var c = ui.joinCode; ui.joinCode = null;
+    startJoin(c);
+  }
+
+  function inviteUrl(s) { return location.href.split("#")[0] + "#j=" + s.live.code; }
+
+  function inviteSheet(s) {
+    ui.modal = function () {
+      return '<div class="scrim" data-act="scrim"><div class="sheet">' +
+        "<h2>You're live</h2>" +
+        "<p>Anyone with this code or link can see and edit this game from their own phone.</p>" +
+        '<div class="code-big">' + esc(Live.formatCode(s.live.code)) + "</div>" +
+        '<div class="row">' +
+          '<button class="btn primary grow" data-act="share-invite">Share invite</button>' +
+          '<button class="btn grow" data-act="copy-invite">Copy link</button>' +
+        "</div>" +
+        '<button class="btn ghost block" data-act="modal-cancel" style="margin-top:8px">Done</button>' +
+        "</div></div>";
+    };
+    ui.modalOk = null;
+    render();
+  }
+
+  function livePill(s) {
+    var cls, text;
+    if (!Live || navigator.onLine === false || liveState.net !== "ok") { cls = "bad"; text = "Offline"; }
+    else if (liveState.chan !== "SUBSCRIBED") { cls = "wait"; text = "Connecting"; }
+    else {
+      var n = s.live.members || 1;
+      cls = "ok"; text = "Live" + (n > 1 ? " &middot; " + n : "");
+    }
+    return '<button class="pill ' + cls + '" data-act="invite" aria-label="Invite players">' +
+      '<span class="dot"></span>' + text + "</button>";
+  }
+
+  function feedText(e) {
+    var d = e.d || {}, p = "<b>" + esc(d.player || "?") + "</b>";
+    var amt = function (x) { return money(Number(x) || 0); };
+    switch (e.kind) {
+      case "buyin": return p + " bought in " + amt(d.amount);
+      case "buyin_changed": return p + "'s buy-in changed " + amt(d.was) + " &rarr; " + amt(d.amount);
+      case "buyin_removed": return "Removed " + p + "'s " + amt(d.amount) + " buy-in";
+      case "player_added": return "Added " + p;
+      case "player_removed": return "Removed " + p;
+      case "player_renamed": return "Renamed " + esc(d.was || "?") + " to " + p;
+      case "cashout": return d.amount === null || d.amount === undefined
+        ? "Cleared " + p + "'s cash-out" : p + " cashed out " + amt(d.amount);
+      case "status": return d.status === "done" ? "Marked the game finished" : "Reopened the game";
+      case "renamed": return "Renamed the game to <b>" + esc(d.name || "") + "</b>";
+      case "presets": return "Set quick amounts to " +
+        (d.presets || []).filter(function (v) { return v > 0; }).map(function (v) { return "$" + v; }).join(", ");
+      case "joined": return "<b>" + esc(d.name || "Someone") + "</b> joined";
+      case "left": return "<b>" + esc(d.name || "Someone") + "</b> left";
+      default: return esc(e.kind);
+    }
+  }
+
+  function feedSection(s) {
+    var h = '<div class="sec-label">Activity</div>';
+    var list = (s.feed || []).slice(0, 15);
+    if (!list.length) return h + '<div class="card"><div class="empty" style="padding:20px">Nothing yet — buy-ins from every phone show up here.</div></div>';
+    h += '<div class="card feed">';
+    list.forEach(function (e) {
+      h += '<div class="frow"><div class="what">' + feedText(e) + "</div>" +
+        '<div class="who">' + esc(e.mine ? "You" : (e.who || "Someone")) + "<br>" +
+        new Date(e.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "</div></div>";
+    });
+    return h + "</div>";
+  }
 
   /* =========================================================
      Copy summary
@@ -1275,8 +1757,9 @@
   if (state.activeId && activeSession()) ui.view = "game";
   readHash();
   render();
+  maybeJoin();
 
-  window.addEventListener("hashchange", function () { readHash(); render(); });
+  window.addEventListener("hashchange", function () { readHash(); render(); maybeJoin(); });
 
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
     navigator.serviceWorker.register("sw.js").catch(function () {});

@@ -1,11 +1,14 @@
 /* Offline cache. Bump CACHE when any of the listed files change. */
-var CACHE = "chipledger-v1";
+var CACHE = "chipledger-v2";
 var ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./icon.svg",
-  "./icon-maskable.svg"
+  "./icon-maskable.svg",
+  "./config.js",
+  "./live.js",
+  "./vendor/supabase.js"
 ];
 
 self.addEventListener("install", function (e) {
@@ -21,8 +24,11 @@ self.addEventListener("activate", function (e) {
 });
 
 /* Network-first so a redeploy is picked up, falling back to cache when offline. */
+/* Only the app's own files: live-sync API calls must always go to the network
+   and must never be cached, since they carry this device's sign-in. */
 self.addEventListener("fetch", function (e) {
   if (e.request.method !== "GET") return;
+  if (new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request).then(function (res) {
       var copy = res.clone();
