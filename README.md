@@ -93,12 +93,15 @@ someone else's link never touches your own saved games — dismiss it with
 ## Live games
 
 Open a game and tap **Go live** on the Buy-ins tab. Enter your name, which is
-shown in the activity feed. You'll get an 8-character code and a **Share
+shown in the activity feed. You'll get a 4-digit code and a **Share
 invite** link. Friends open the link, or tap **Join a game** and type the code.
 From then on, everyone on the game sees every buy-in, edit, removal, cash-out
 and rename within a second or two.
 
 - **Anyone with the code can edit**, so share it only with the table. The
+  server picks every code, a phone that gets 8 wrong codes in 10 minutes is
+  locked out for a while, and a code is released after its game has been idle
+  for 2 days. Reopen an old game and tap the pill to get it a fresh code. The
   **Activity** feed under the game shows who logged what and when. Any buy-in
   can be fixed or removed by anyone, from its player's *Edit buy-ins* list.
 - The pill in the header shows the connection. **Live · 3** means three phones

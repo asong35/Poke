@@ -11,7 +11,6 @@
   "use strict";
 
   var cfg = window.CHIP_LEDGER_CONFIG || {};
-  var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   var sb = null, authP = null;
 
   function available() {
@@ -53,11 +52,8 @@
     return a;
   }
 
-  function newCode() {
-    var r = randomInts(8), s = "";
-    for (var i = 0; i < 8; i++) s += CODE_ALPHABET[r[i] % CODE_ALPHABET.length];
-    return s;
-  }
+  // Codes are four digits picked by the server (older games may still have
+  // an 8-character one, shown as XXXX-XXXX).
   function cleanCode(c) { return String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
   function formatCode(c) { c = cleanCode(c); return c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4) : c; }
 
@@ -79,15 +75,14 @@
     return ensureAuth().then(function () {
       var gameId = uuid();
       var attempt = function (tries) {
-        var code = newCode();
         return client().from("games").insert({
-          id: gameId, join_code: code, name: session.name, status: session.status || "active",
+          id: gameId, name: session.name, status: session.status || "active",
           presets: intPresets(session.presets), played_at: iso(session.createdAt)
-        }).then(function (res) {
+        }).select("join_code").single().then(function (res) {
+          // Two games grabbing the same free code at the same instant: try again.
           if (res.error && res.error.code === "23505" && tries > 0 &&
               /join_code/.test(res.error.message || "")) return attempt(tries - 1);
-          must(res);
-          return code;
+          return must(res).join_code;
         });
       };
       return attempt(3).then(function (code) {
@@ -121,10 +116,12 @@
       return client().rpc("join_game", { p_code: cleanCode(code), p_device: device || null });
     }).then(function (res) {
       if (res.error) {
-        if (/no such game/i.test(res.error.message || "")) return null;
+        if (/too many attempts/i.test(res.error.message || "")) {
+          var e = new Error("too many attempts"); e.tooMany = true; throw e;
+        }
         throw res.error;
       }
-      return res.data || null;
+      return res.data || null;   // null: no game has that code
     });
   }
 
@@ -181,10 +178,16 @@
     updateGame: function (gameId, fields) {
       var f = {};
       Object.keys(fields).forEach(function (k) { f[k] = k === "presets" ? intPresets(fields[k]) : fields[k]; });
-      f.updated_at = iso();
       return client().from("games").update(f).eq("id", gameId).then(must);
     }
   };
+
+  /** The game's code, issuing a fresh one if the old code was released. */
+  function reissueCode(gameId) {
+    return ensureAuth().then(function () {
+      return client().rpc("reissue_join_code", { p_game: gameId }).then(must);
+    });
+  }
 
   function leave(gameId) {
     return ensureAuth().then(function (me) {
@@ -199,7 +202,7 @@
   }
 
   window.ChipLive = {
-    available: available, ensureAuth: ensureAuth, newCode: newCode, cleanCode: cleanCode,
+    available: available, ensureAuth: ensureAuth, cleanCode: cleanCode, reissueCode: reissueCode,
     formatCode: formatCode, uuid: uuid, createGame: createGame, join: join, fetchGame: fetchGame,
     watch: watch, ops: ops, leave: leave, setDeviceName: setDeviceName
   };

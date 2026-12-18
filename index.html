@@ -171,7 +171,7 @@
   .golive { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; margin-bottom: 14px; }
   .golive .t { flex: 1; font-size: 13.5px; color: var(--text-dim); line-height: 1.35; }
   .golive .t b { display: block; color: var(--text); font-size: 15px; }
-  .code-big { font: 700 34px/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em;
+  .code-big { font: 700 52px/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .18em;
     text-align: center; padding: 16px 8px; margin: 4px 0 14px; border-radius: var(--radius);
     background: var(--bg); border: 1px dashed var(--line-strong); user-select: all; }
   .feed { padding: 2px 0; }
@@ -1092,7 +1092,8 @@
         if (isLive(sess)) {
           confirmSheet({
             title: "Remove from this device?",
-            note: "The game stays live for everyone else. You can rejoin later with code " + Live.formatCode(sess.live.code) + ".",
+            note: "The game stays live for everyone else." +
+              (sess.live.code ? " You can rejoin later with code " + Live.formatCode(sess.live.code) + "." : ""),
             confirm: "Remove",
             onOk: function () {
               Live.leave(sess.live.gameId).catch(function () {});
@@ -1297,8 +1298,8 @@
 
       case "join-prompt":
         promptSheet({
-          title: "Join a game", note: "Enter the code from whoever started the game.",
-          placeholder: "ABCD-EFGH", confirm: "Join",
+          title: "Join a game", note: "Enter the 4-digit code from whoever started the game.",
+          placeholder: "1234", confirm: "Join", numeric: true,
           onOk: function (v) { if (v && v.trim()) startJoin(v); else render(); }
         });
         break;
@@ -1515,6 +1516,7 @@
       return { kind: e.kind, d: e.detail || {}, who: e.actor_name || "", mine: e.actor === snap.me, at: Date.parse(e.at) || 0 };
     });
     s.live.members = snap.members.length;
+    s.live.code = g.join_code || null;    // released after 2 idle days; the invite sheet gets a new one
     s.live.host = g.host_id === snap.me;
   }
 
@@ -1616,7 +1618,7 @@
   function startJoin(raw) {
     if (!Live) { toast("Live sync isn't loaded — check your connection"); return; }
     var code = Live.cleanCode(raw);
-    if (code.length < 6) { toast("That code looks too short"); return; }
+    if (code.length < 4) { toast("Codes are 4 digits"); return; }
     withDeviceName(function (name) {
       toast("Joining…");
       Live.join(code, name).then(function (gid) {
@@ -1633,7 +1635,8 @@
         save(); render();
       }, function (err) {
         if (window.console) console.warn("join failed", err);
-        toast("Couldn't join — check your connection");
+        toast(err && err.tooMany ? "Too many wrong codes — try again in a few minutes"
+                                 : "Couldn't join — check your connection");
       });
     });
   }
@@ -1647,10 +1650,16 @@
   function inviteUrl(s) { return location.href.split("#")[0] + "#j=" + s.live.code; }
 
   function inviteSheet(s) {
+    if (!s.live.code) {
+      Live.reissueCode(s.live.gameId).then(function (code) {
+        s.live.code = code; save(); inviteSheet(s);
+      }, function () { toast("Couldn't get a code — check your connection"); });
+      return;
+    }
     ui.modal = function () {
       return '<div class="scrim" data-act="scrim"><div class="sheet">' +
         "<h2>You're live</h2>" +
-        "<p>Anyone with this code or link can see and edit this game from their own phone.</p>" +
+        "<p>Friends tap <b>Join a game</b> and enter this code, or open the invite link. Anyone with it can edit this game.</p>" +
         '<div class="code-big">' + esc(Live.formatCode(s.live.code)) + "</div>" +
         '<div class="row">' +
           '<button class="btn primary grow" data-act="share-invite">Share invite</button>' +
